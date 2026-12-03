@@ -52,8 +52,8 @@
         click(15,35);require(pastryPhase==PASTRY_SERVE,"tapping the wall cannot consume a dessert");
         if(r%2) click(53,191);else click(225,90);
         require(pastryPhase==PASTRY_RESULT && pastryRewarded && pet.totalFeeds==feeds+1 &&
-                pet.hunger==(r==1?100:50) && pastrySatietyGain==(r==1?5:40) && pet.happiness==90,
-                "the feed button and pig both deliver capped real rewards");
+                pet.hunger==(r==1?100:75) && pastrySatietyGain==(r==1?5:65) && pet.happiness==90,
+                "the feed button and pig both deliver 65 satiety capped at full hunger");
         click(114,125);refresh();require(pet.totalFeeds==feeds+1,"the empty dessert plate cannot feed twice");
         pastryClipActive=false;if(r+1<SNACK_RECIPE_COUNT) click(53,191);
     }

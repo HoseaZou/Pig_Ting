@@ -479,7 +479,7 @@ int selfTest() {
                 "A/B/C skips opening without triggering a shortcut");
     }
     tick(); advance(1000); refresh();
-    require(std::string(PIG_TING_VERSION)=="1.0","application identifies the v1.0 release baseline");
+    require(std::string(PIG_TING_VERSION)=="1.0.1","application identifies the v1.0.1 care update");
     require(currentState==STATE_IDLE && pet.level==1,"fresh boot executes sketch setup and loop");
     require(sim::frames>0,"sketch presents real drawing calls to framebuffer");
 

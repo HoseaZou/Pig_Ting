@@ -12,7 +12,7 @@
 
 | 用途 | 方法 |
 | --- | --- |
-| 在 Windows 上运行 | 从 [v1.0 Release](https://github.com/HoseaZou/Pig_Ting/releases/tag/v1.0) 下载 `Pig_Ting-v1.0-Windows-x64.zip`，解压到可写目录，双击 `Play.cmd`。无需 Arduino IDE、Node.js 或编译器。 |
+| 在 Windows 上运行 | 从 [最新 Release](https://github.com/HoseaZou/Pig_Ting/releases/latest) 下载 Windows x64 压缩包，解压到可写目录，双击 `Play.cmd`。无需 Arduino IDE、Node.js 或编译器。 |
 | 在 M5Stack Core2 上运行 | 克隆仓库到 `Pig_Ting` 文件夹。在 Arduino IDE 中安装 M5Stack 的 ESP32 开发板包、M5Unified 和 M5GFX，打开 `Pig_Ting.ino`，选择 **M5Stack-Core2** 和设备对应的串口后上传。请勿启用全片擦除，以保留已有存档。 |
 | 修改后在电脑上测试 | 安装 Node.js 和支持 C++17 的 MinGW-w64，将 `g++` 加入 PATH，双击 `Start-Simulator.cmd` 重新构建并启动。 |
 

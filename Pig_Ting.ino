@@ -39,6 +39,11 @@ unsigned long hungerTickMs = 0;
 const unsigned long HUNGER_INTERVAL_MS = 60000UL; // One minute per hunger point.
 unsigned long cleanTickMs = 0;
 const unsigned long CLEAN_INTERVAL_MS = 600000UL;
+constexpr uint32_t CARE_ENERGY_MS=120000, CARE_REST_MS=10000, CARE_HAPPY_MS=300000;
+constexpr uint32_t CARE_BORED_MS=600000, CARE_NEGLECT_MS=1800000;
+uint32_t awakeRemainder=0, restRemainder=0, happyRemainder=0;
+bool showingReaction=false;
+uint32_t reactionStart=0;
 bool ignoreTouchUntilRelease = false;  // 页面切换后等待旧触摸释放
 int activeScreenBtn = -1;              // 主界面屏幕按钮按下状态
 
@@ -426,6 +431,9 @@ bool popEvent(GameEvent& out) {
 
 struct TableMealDelta {int hunger,happy,clean,energy;};
 TableMealDelta lastTableMeal{};
+void reactToCare(Mood mood) {
+    pet.mood=mood;showingReaction=true;reactionStart=millis();
+}
 int applyMealChange(int& stat,int delta) {
     int old=stat; stat=constrain(old+delta,0,100);return stat-old;
 }
@@ -434,7 +442,7 @@ void processEvent(const GameEvent& evt) {
         case EVT_FEED_SUCCESS:
         case EVT_TASTE_MYSTERY: {
             bool surprise=evt.type==EVT_TASTE_MYSTERY;
-            lastTableMeal.hunger=applyMealChange(pet.hunger,surprise?random(16,41):40);
+            lastTableMeal.hunger=applyMealChange(pet.hunger,surprise?random(35,61):65);
             lastTableMeal.happy=applyMealChange(pet.happiness,surprise?random(-12,13):10);
             lastTableMeal.clean=applyMealChange(pet.clean,surprise?random(-12,13):-3);
             lastTableMeal.energy=applyMealChange(pet.energy,surprise?random(-12,13):-5);
@@ -443,7 +451,7 @@ void processEvent(const GameEvent& evt) {
             gainExp(30 + evt.data);
             updateQuestProgress(QUEST_FEED, 1);
             updateQuestProgress(QUEST_INTERACT, 1);
-            pet.mood = surprise && lastTableMeal.happy<0 ? MOOD_SAD : MOOD_HAPPY;
+            reactToCare(surprise && lastTableMeal.happy<0 ? MOOD_SAD : MOOD_HAPPY);
             pet.lastInteractTime = millis();
             break;
         }
@@ -458,14 +466,14 @@ void processEvent(const GameEvent& evt) {
             gainExp(40 + evt.data);
             updateQuestProgress(QUEST_PLAY, 1);
             updateQuestProgress(QUEST_INTERACT, 1);
-            pet.mood = MOOD_EXCITED;
+            reactToCare(MOOD_EXCITED);
             pet.lastInteractTime = millis();
             break;
 
         case EVT_FEED_MISS:
         case EVT_PLAY_MISS:
             pet.happiness = max(0, pet.happiness - 5);
-            pet.mood = MOOD_SAD;
+            reactToCare(MOOD_SAD);
             break;
 
         case EVT_LEVEL_UP:
@@ -628,6 +636,7 @@ void loadGame() {
     pet.lastDecayTime = millis();
     hungerTickMs = millis();
     cleanTickMs = hungerTickMs;
+    awakeRemainder=restRemainder=happyRemainder=0;showingReaction=false;
 
     if (!hasSave) {
         saveGame();
@@ -911,6 +920,8 @@ void updateStudyClock() {
     studyAnchorDate=today;studyAnchorSecond=clockSecondOfDay;
     studySessionSeconds += add;
 
+    // Count the last complete minute even when this tick reaches the session target.
+    pet.happiness=min(100,pet.happiness+(int)(study.totalSeconds/60-oldTotal/60));
     // 达到本次自定义目标后自动结算，避免忘记停止导致学习时间无限增长。
     if (studyTargetMinutes > 0 &&
         studySessionSeconds >= (uint32_t)studyTargetMinutes * 60u) {
@@ -924,17 +935,9 @@ void updateStudyClock() {
         return;
     }
 
-    // 每完整学习一分钟提升一点心情；经验在完成整次学习后统一结算，
-    // 避免专注过程中突然弹出升级页打断计时。
-    uint32_t oldMinutes = oldTotal / 60;
-    uint32_t newMinutes = study.totalSeconds / 60;
-    if (newMinutes > oldMinutes) {
-        pet.happiness = min(100, pet.happiness + (int)(newMinutes - oldMinutes));
-    }
-
     int newStage = knowledgeStageForSeconds(study.totalSeconds);
     if (newStage > oldStage) {
-        pet.mood = MOOD_EXCITED;
+        reactToCare(MOOD_EXCITED);
         const char* unlockMsg = "我变聪明啦！|学会了新本领！";
         if (newStage == KNOWLEDGE_BEGINNER) unlockMsg = "我会玩新游戏啦！|谢谢你认真学习";
         else if (newStage == KNOWLEDGE_LEARNER) unlockMsg = "每日任务解锁！|坚持真的有用";
@@ -971,38 +974,44 @@ void finishStudySession(bool countSession) {
 
 // ====== 属性衰减 ======
 void updateDecay() {
-    unsigned long now = millis();
-    unsigned long cleanTicks = (now-cleanTickMs)/CLEAN_INTERVAL_MS;
-    if (cleanTicks) {
-        cleanTickMs += cleanTicks*CLEAN_INTERVAL_MS;
-        pet.clean = max(0, pet.clean-(int)cleanTicks);
-    }
-    unsigned long hungerElapsed = now-hungerTickMs;
-    if(hungerElapsed>=HUNGER_INTERVAL_MS) {
-        unsigned long hungerTicks=hungerElapsed/HUNGER_INTERVAL_MS;
-        hungerTickMs+=hungerTicks*HUNGER_INTERVAL_MS;
-        pet.hunger=max(0,pet.hunger-(int)hungerTicks);
-        saveGame();
-    }
-    unsigned long elapsed = now - pet.lastDecayTime;
-    if (elapsed > 10000) {
-        int ticks = elapsed / 10000;
-        pet.happiness = max(0, pet.happiness - ticks / 2);
-
-        if (currentState == STATE_SLEEP) {
-            pet.energy = min(100, pet.energy + ticks * 3);
-        } else {
-            pet.energy = max(0, pet.energy - ticks / 2);
+    const uint32_t now=millis();
+    uint32_t cursor=pet.lastDecayTime, left=now-cursor;
+    const bool resting=currentState==STATE_SLEEP, accompanied=resting || studyRunning;
+    const int h=pet.hunger,c=pet.clean,e=pet.energy,j=pet.happiness;
+    const Mood oldMood=pet.mood;
+    // Settle delayed frames at each happiness boundary, using needs at that time.
+    while(left) {
+        const uint32_t step=accompanied?left:min(left,CARE_HAPPY_MS-happyRemainder);
+        cursor+=step;left-=step;
+        const uint32_t food=uint32_t(cursor-hungerTickMs)/HUNGER_INTERVAL_MS;
+        const uint32_t dirt=uint32_t(cursor-cleanTickMs)/CLEAN_INTERVAL_MS;
+        hungerTickMs+=food*HUNGER_INTERVAL_MS;cleanTickMs+=dirt*CLEAN_INTERVAL_MS;
+        pet.hunger=max(0,pet.hunger-(int)food);
+        pet.clean=max(0,pet.clean-(int)dirt);
+        auto &remainder=resting?restRemainder:awakeRemainder;
+        const uint32_t interval=resting?CARE_REST_MS:CARE_ENERGY_MS;
+        const uint64_t accumulated=(uint64_t)remainder+step;
+        const int ticks=(int)(accumulated/interval);
+        remainder=accumulated%interval;
+        pet.energy=constrain(pet.energy+(resting?3:-1)*ticks,0,100);
+        if(!accompanied && (happyRemainder+=step)==CARE_HAPPY_MS) {
+            happyRemainder=0;
+            const int cost=1+(uint32_t(cursor-pet.lastInteractTime)>=CARE_BORED_MS)
+                            +(pet.hunger<30)+(pet.energy<20)+(pet.clean<30);
+            pet.happiness=max(0,pet.happiness-min(3,cost));
         }
-        pet.lastDecayTime = now;
-
-        if (pet.hunger < 30) pushEvent(EVT_HUNGER_LOW);
-        else if (pet.energy < 20) pushEvent(EVT_ENERGY_LOW);
-        else if (now - pet.lastInteractTime > 60000) pet.mood = MOOD_BORED;
-        else if (pet.happiness > 60) pet.mood = MOOD_HAPPY;
-
-        saveGame();
     }
+    pet.lastDecayTime=now;
+    if(accompanied) pet.lastInteractTime=now;
+    const uint32_t alone=now-pet.lastInteractTime;
+    if(showingReaction && uint32_t(now-reactionStart)>=10000u) showingReaction=false;
+    if(!showingReaction) {
+        pet.mood=pet.hunger<30?MOOD_HUNGRY:pet.energy<20?MOOD_SLEEPY:
+            pet.happiness<=20 || alone>=CARE_NEGLECT_MS?MOOD_SAD:
+            alone>=CARE_BORED_MS?MOOD_BORED:MOOD_HAPPY;
+    }
+    if(h!=pet.hunger || c!=pet.clean || e!=pet.energy || j!=pet.happiness || oldMood!=pet.mood)
+        saveGame();
 }
 
 // ====== 新的一天检测 ======
@@ -2129,7 +2138,7 @@ void handleIdleInput() {
         pet.totalPets++;
         pet.totalInteracts++;
         pet.happiness = min(100, pet.happiness + 2);
-        pet.mood = MOOD_HAPPY;
+        reactToCare(MOOD_HAPPY);
         pet.lastInteractTime = millis();
 
         petEnjoyUntil = millis()+1500;
@@ -2257,7 +2266,7 @@ void handleSleepWakeInput() {
         sleepTapCount = 0;
         sleepLastTapTime = 0;
 
-        pet.mood = MOOD_HAPPY;
+        reactToCare(MOOD_HAPPY);
         pet.lastInteractTime = millis();
 
         playSfx(SFX_WAKE);
@@ -2396,6 +2405,7 @@ void loop() {
     updateSleepSnore();  // 睡眠时按间歇节奏播放呼噜声
     // A transient NVS error may outlast the round (including a level-up transition).
     if(unsaved2048Best && (uint32_t)(millis()-best2048LastTry)>=10000u) flush2048Best();
+    updateDecay(); // Charge the elapsed interval before a completed study target changes state.
     updateStudyClock();  // 学习计时不依赖屏幕刷新帧率
     updateAmbientDialogue(); // 主界面定时显示不重复的纯文字对话
 
@@ -2406,9 +2416,6 @@ void loop() {
         processEvent(evt);
         processed++;
     }
-
-    // 属性衰减
-    updateDecay();
 
     // 每天检测
     static unsigned long lastDayCheck = 0;
@@ -2438,9 +2445,9 @@ void loop() {
             break;
         case STATE_PROFILE: {
             int btn=checkButton();
-            if (btn==0) { switchTo(STATE_STATUS); sayRandom(5000); break; }
+            if (btn==0) { pet.lastInteractTime=millis(); switchTo(STATE_STATUS); sayRandom(5000); break; }
             else if (btn==1) { switchTo(STATE_IDLE); break; }
-            else if (btn==2) { say("哼哼，听见了吗？|这是我开心的声音",5000); playSfx(SFX_PET); }
+            else if (btn==2) { pet.lastInteractTime=millis(); say("哼哼，听见了吗？|这是我开心的声音",5000); playSfx(SFX_PET); }
             if (needRedraw || millis()-lastDrawTime>250) {
                 drawProfileScreen(); needRedraw=false; lastDrawTime=millis();
             }
@@ -2486,7 +2493,7 @@ void loop() {
             if (needRedraw || millis()-lastDrawTime>300) { drawStatusScreen(); needRedraw = false; lastDrawTime=millis(); }
             if (millis() > btnCooldown) {
                 int btn = checkButton();
-                if (btn == 0) sayRandom(5000);
+                if (btn == 0) {pet.lastInteractTime=millis();sayRandom(5000);}
                 else if (btn == 1) switchTo(STATE_PROFILE);
                 else if (btn == 2) {
                     if (studyUnlocked(30)) switchTo(STATE_ACHIEVEMENTS);

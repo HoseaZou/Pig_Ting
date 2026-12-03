@@ -16,6 +16,171 @@ static void clockAt(int year,int month,int day,int hour=12,int minute=0,int seco
     M5.Rtc.boot=localTime(year,month,day,hour,minute,second)-sim::elapsed/1000;
     refreshCalendarClock(true);
 }
+static void careDecayRegression() {
+    // Each case loads through the real save boundary to reset every runtime
+    // timer, then advances only the host clock and the real updateDecay().
+    prefs.begin("care_decay_test",false);
+    auto resetCare=[]() {
+        currentState=STATE_IDLE;studyRunning=false;
+        loadGame();
+        pet.hunger=pet.energy=pet.happiness=pet.clean=100;
+        pet.mood=MOOD_HAPPY;
+        evtHead=evtTail=0;
+    };
+    auto elapse=[](uint32_t milliseconds) {
+        sim::elapsed+=milliseconds;updateDecay();
+    };
+
+    resetCare();
+    elapse(119999);
+    expect(pet.energy==100,"awake energy is unchanged before two accumulated minutes");
+    elapse(1);
+    expect(pet.energy==99,"awake energy loses one point at exactly two minutes");
+    elapse(240001);
+    expect(pet.energy==97,"delayed awake updates catch up without discarding a partial interval");
+    elapse(119998);
+    expect(pet.energy==97,"awake energy retains the remaining millisecond before its next interval");
+    elapse(1);
+    expect(pet.energy==96,"awake energy consumes a retained fractional interval only once");
+
+    resetCare();
+    for(int frame=0;frame<7499;++frame) elapse(16);
+    expect(pet.energy==100,"ordinary 16 ms frames do not lose partial awake minutes");
+    elapse(16);
+    expect(pet.energy==99,"ordinary frame updates still deduct exactly one energy per two minutes");
+
+    resetCare();
+    pet.energy=50;switchTo(STATE_SLEEP);
+    elapse(9999);
+    expect(pet.energy==50,"sleep restores no energy before ten accumulated seconds");
+    elapse(1);
+    expect(pet.energy==53,"sleep restores three energy at exactly ten seconds");
+    elapse(20001);
+    expect(pet.energy==59,"delayed sleep updates restore all complete ten-second intervals");
+    elapse(9998);
+    expect(pet.energy==59,"sleep recovery retains a partial interval without rounding it up");
+    elapse(1);
+    expect(pet.energy==62,"sleep recovery uses the retained final millisecond once");
+    elapse(600000);
+    expect(pet.energy==100 && pet.happiness==100,"long sleep caps energy at 100 without losing happiness");
+
+    resetCare();pet.energy=50;
+    elapse(119999);switchTo(STATE_SLEEP);
+    elapse(9999);
+    expect(pet.energy==50,"awake time cannot be credited as sleep recovery");
+    elapse(1);
+    expect(pet.energy==53,"sleep recovery begins from time actually spent sleeping");
+    switchTo(STATE_IDLE);elapse(1);
+    expect(pet.energy==52,"awake fractional minutes survive sleep without charging the sleeping time");
+    switchTo(STATE_SLEEP);elapse(9999);switchTo(STATE_IDLE);elapse(120000);
+    expect(pet.energy==51,"awake accumulation excludes time spent in a second sleep");
+    switchTo(STATE_SLEEP);elapse(1);
+    expect(pet.energy==54,"fractional sleep recovery survives a waking interval");
+
+    resetCare();
+    elapse(299999);
+    expect(pet.happiness==100,"happiness is unchanged before five eligible minutes");
+    elapse(1);
+    expect(pet.happiness==99,"healthy recently accompanied care loses one happiness at exactly five minutes");
+
+    struct HappyCase {
+        int hunger,energy,clean;
+        uint32_t priorQuiet;
+        int expected;
+        const char* message;
+    };
+    const HappyCase happyCases[]={
+        {100,100,100,299999,99,"quiet time below ten minutes adds no happiness penalty"},
+        {100,100,100,300000,98,"exactly ten quiet minutes add one happiness penalty"},
+        {34,100,100,0,98,"satiety below 30 adds one happiness penalty"},
+        {100,21,100,0,98,"energy below 20 adds one happiness penalty"},
+        {100,100,29,0,98,"cleanliness below 30 adds one happiness penalty"},
+        {35,22,30,0,99,"satiety 30, energy 20 and cleanliness 30 do not add penalties"},
+        {34,21,29,300000,97,"all four extra happiness penalties are capped at three points total"}
+    };
+    for(const auto& test:happyCases) {
+        resetCare();pet.hunger=test.hunger;pet.energy=test.energy;pet.clean=test.clean;
+        pet.lastInteractTime=millis()-test.priorQuiet;
+        elapse(300000);
+        expect(pet.happiness==test.expected,test.message);
+    }
+
+    resetCare();pet.hunger=50;
+    const auto beforeDecay=pet;
+    const auto coinsBeforeDecay=coinBalance(),studyBeforeDecay=study.totalSeconds;
+    elapse(1800000);
+    expect(pet.happiness==87 && pet.hunger==20 && pet.energy==85 && pet.clean==97,
+           "delayed care evaluates each five-minute window using needs at that window");
+    expect(pet.level==beforeDecay.level && pet.exp==beforeDecay.exp &&
+           pet.totalFeeds==beforeDecay.totalFeeds && pet.totalPlays==beforeDecay.totalPlays &&
+           pet.totalPets==beforeDecay.totalPets && pet.totalInteracts==beforeDecay.totalInteracts &&
+           coinBalance()==coinsBeforeDecay && study.totalSeconds==studyBeforeDecay,
+           "passive care changes neither normal growth nor wallet, learning or interaction counts");
+    resetCare();pet.hunger=50;
+    for(int second=0;second<1800;++second) elapse(1000);
+    expect(pet.happiness==87 && pet.hunger==20 && pet.energy==85 && pet.clean==97,
+           "frequent and delayed updates produce the same half-hour care result");
+
+    resetCare();elapse(299999);switchTo(STATE_SLEEP);elapse(900000);
+    expect(pet.happiness==100,"sleep never advances or spends a partial five-minute happiness window");
+    switchTo(STATE_IDLE);elapse(1);
+    expect(pet.happiness==99,"waking resumes only the eligible fraction without a happiness backlog");
+
+    resetCare();elapse(299999);switchTo(STATE_STUDY);
+    studyRunning=true;updateDecay();elapse(900000);
+    expect(pet.happiness==100 && pet.energy==91,
+           "actual study excludes happiness loss but still uses awake energy");
+    studyRunning=false;updateDecay();elapse(1);
+    expect(pet.happiness==99,"pausing study resumes the preserved happiness fraction without back-charging learning");
+    resetCare();switchTo(STATE_STUDY);elapse(300000);
+    expect(pet.happiness==99,"a paused study page is not treated as actual studying");
+
+    resetCare();elapse(599999);
+    expect(pet.mood==MOOD_HAPPY,"healthy care stays happy just before ten minutes without interaction");
+    elapse(1);
+    expect(pet.mood==MOOD_BORED,"healthy care becomes bored at exactly ten quiet minutes");
+    elapse(1199999);
+    expect(pet.mood==MOOD_BORED,"healthy care remains bored just before thirty quiet minutes");
+    elapse(1);
+    expect(pet.mood==MOOD_SAD,"healthy care becomes sad at exactly thirty quiet minutes");
+    resetCare();pet.happiness=21;updateDecay();
+    expect(pet.mood==MOOD_HAPPY,"happiness above 20 is not the sad threshold");
+    pet.happiness=20;updateDecay();
+    expect(pet.mood==MOOD_SAD,"happiness of exactly 20 becomes sad even before prolonged neglect");
+
+    resetCare();pet.hunger=29;pet.energy=19;pet.happiness=20;
+    pet.lastInteractTime=millis()-1800000UL;updateDecay();
+    expect(pet.mood==MOOD_HUNGRY,"hunger takes priority over low energy and sadness");
+    pet.hunger=30;updateDecay();
+    expect(pet.mood==MOOD_SLEEPY,"low energy takes priority over sadness when satiety is adequate");
+    pet.energy=20;updateDecay();
+    expect(pet.mood==MOOD_SAD,"sadness applies when hunger and energy no longer take priority");
+
+    resetCare();pet.happiness=80;
+    processEvent({EVT_PLAY_MISS,0});
+    elapse(9999);
+    expect(pet.mood==MOOD_SAD,"an actual short care reaction remains visible for ten seconds");
+    elapse(1);
+    expect(pet.mood==MOOD_HAPPY,"short care feedback yields to the current needs after ten seconds");
+
+    resetCare();pet.hunger=pet.energy=pet.happiness=pet.clean=1;
+    elapse(1200000);
+    expect(pet.hunger==0 && pet.energy==0 && pet.happiness==0 && pet.clean==0,
+           "all passive care attributes clamp at zero");
+    resetCare();elapse(299999);saveGame();loadGame();elapse(1);
+    expect(pet.energy==98 && pet.happiness==100,"loading a save clears pre-reboot energy and happiness fractions");
+    elapse(119999);
+    expect(pet.energy==97,"awake energy restarts its full two-minute clock after loading");
+    elapse(179999);
+    expect(pet.happiness==100,"reloaded happiness waits for five new eligible minutes");
+    elapse(1);
+    expect(pet.happiness==99,"reloaded happiness spends one point only at its new five-minute boundary");
+
+    sim::elapsed=0xFFFFFFF0ULL;resetCare();elapse(119999);
+    expect(pet.energy==100,"awake energy preserves its interval across millis rollover");
+    elapse(1);
+    expect(pet.energy==99,"the two-minute energy boundary remains exact across millis rollover");
+}
 int main() {
     try {
         sim::headless=true;
@@ -152,6 +317,7 @@ int main() {
             expect(pane()!=before && currentWindowNight()==!preview,
                    preview?"wardrobe repaints at sunrise without input":"living room repaints at sunset without input");
         }
+        careDecayRegression();
         return 0;
     } catch(const std::exception& e) { std::cerr<<"FAIL "<<e.what()<<"\n"; return 1; }
 }

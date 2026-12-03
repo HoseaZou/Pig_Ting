@@ -25,7 +25,9 @@ Write-Output $output
 if ($output -match 'Guru Meditation|panic.ed|Brownout|abort\(\)') {
     throw 'FAIL: hardware boot crashed.'
 }
-$startupPattern = '\u5c0f\u732a\u5a77 v1\.0 \u542f\u52a8!'
+$versionHeader = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../version.h')
+if ($versionHeader -notmatch '#define\s+PIG_TING_VERSION\s+"([^"]+)"') { throw 'Missing firmware version.' }
+$startupPattern = '\u5c0f\u732a\u5a77 v' + [regex]::Escape($Matches[1]) + ' \u542f\u52a8!'
 if ($output -notmatch $startupPattern -or $output -notmatch '\u7b49\u7ea7:') {
     throw 'FAIL: application startup confirmation was not received.'
 }

@@ -57,7 +57,7 @@ auto chooseFromFridge=[&](int id) {
     require(kitchenPhase==KITCHEN_SERVE && kitchenDish==DISH_TOMATO_EGG_SOUP && snackStock[PASTRY_EGG]==1,"unfinished dinner survives returning home");
     refresh();screenshot(root/L"screenshots"/L"test-kitchen-serve.png");
     click(10,44);require(pet.totalFeeds==beforeFeeds,"the menu board is not a feed hotspot");
-    click(114,125);require(kitchenPhase==KITCHEN_RESULT && pet.hunger==50 && pet.totalFeeds==beforeFeeds+1,"tapping soup on the table feeds once");
+    click(114,125);require(kitchenPhase==KITCHEN_RESULT && pet.hunger==75 && mealSatietyGain==65 && pet.totalFeeds==beforeFeeds+1,"tapping soup on the table feeds once for 65 satiety");
     click(114,125);require(pet.totalFeeds==beforeFeeds+1,"tapping a used plate cannot repeat rewards");
     refresh();screenshot(root/L"screenshots"/L"test-kitchen-result.png");careClipActive=false;
     click(53,191);click(263,16);chooseFromFridge(PANTRY_CARROT);chooseFromFridge(PANTRY_CARROT);
@@ -66,7 +66,7 @@ auto chooseFromFridge=[&](int id) {
     pet.hunger=30;pet.happiness=pet.clean=pet.energy=50;
     click(53,191);
     require(kitchenPhase==KITCHEN_RESULT && pet.totalFeeds==beforeFeeds+2 && pet.hunger-30==mealSatietyGain &&
-            mealSatietyGain>=16 && mealSatietyGain<=40 && pet.happiness-50==mealHappyGain && abs(mealHappyGain)<=12 &&
+            mealSatietyGain>=35 && mealSatietyGain<=60 && pet.happiness-50==mealHappyGain && abs(mealHappyGain)<=12 &&
             pet.clean-50==mealCleanGain && abs(mealCleanGain)<=12 && pet.energy-50==mealEnergyGain && abs(mealEnergyGain)<=12,
             "actual mystery effects include three independent signed attributes and satiety, displayed after feeding");
     refresh();screenshot(root/L"screenshots"/L"test-mystery-meal.png");

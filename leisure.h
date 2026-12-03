@@ -115,6 +115,7 @@ bool move2048(int dr,int dc) {
         if(!canMove2048()) {game2048Over=true;arcadeMessage="没有可合并的方块了";finishArcade(false);}
         return false;
     }
+    pet.lastInteractTime=millis();
     moves2048++;record2048Score();add2048Tile();
     if(game2048Won) {arcadeMessage="2048！小猪婷变聪明啦";finishArcade(true);}
     else if(!canMove2048()) {game2048Over=true;arcadeMessage="没有可合并的方块了";finishArcade(false);}
@@ -140,6 +141,7 @@ void finishArcade(bool win) {
 void choosePair(int card) {
     if(arcadeMode!=ARCADE_PAIRS || card<0 || card>=12 || pairMatched[card] || card==pairFirst ||
        pairSecond>=0 || (long)(millis()-pairRevealUntil)<0) return;
+    pet.lastInteractTime=millis();
     playSfx(SFX_MENU);
     if(pairFirst<0) pairFirst=card;
     else {

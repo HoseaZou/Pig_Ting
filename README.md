@@ -2,6 +2,8 @@
 
 小猪婷是运行在 **M5Stack Core2** 上的离线像素电子宠物。它用内置时钟记录专注时长和打卡天数，按学习进度解锁装扮、对话和小游戏。仓库包含 Arduino 固件源码、使用同一份游戏逻辑的 Windows 仿真器，以及装扮、台词、音效和音乐的生成工具。
 
+**[阅读《小猪婷使用说明书》](docs/manual/README.md)** · [下载 Windows 仿真器](https://github.com/HoseaZou/Pig_Ting/releases/latest)
+
 ### 上海外滩窗景
 
 | 白天 · 06:00 起 | 夜晚 · 18:00 起 |
@@ -34,4 +36,4 @@
 
 生成资源后需要重新编译；现成的 EXE 不会自动读取修改后的 JSON。仓库已包含默认资源头文件，直接编译默认固件不需要 Node.js。
 
-[操作手册](GUIDE.md) · [仿真器操作与测试](simulator/README.md) · [装扮与台词配置](customization/README.md) · [音乐及 MIDI 导入](customization/MUSIC.md)
+[图文使用说明书](docs/manual/README.md) · [操作速查](GUIDE.md) · [仿真器操作与测试](simulator/README.md) · [装扮与台词配置](customization/README.md) · [音乐及 MIDI 导入](customization/MUSIC.md)
